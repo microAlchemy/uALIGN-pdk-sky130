@@ -106,6 +106,12 @@ class CapGenerator(DefaultCanvas):
             plus_snap = snap_to_grid(plus_center, m4_grid_pitch, m4_grid_offset)
             minus_delta = minus_snap - minus_center
             plus_delta = plus_snap - plus_center
+            if minus_delta:
+                # Keep CapMIM shapes aligned with the snapped M4 plate so enclosure checks pass in strict mode.
+                for term in self.terminals:
+                    if term["layer"] in ("CapMIMLayer", "CapMIMContact"):
+                        term["rect"][1] += minus_delta
+                        term["rect"][3] += minus_delta
             minus_plate['rect'][1] += minus_delta
             minus_plate['rect'][3] += minus_delta
             plus_plate['rect'][1] += plus_delta
