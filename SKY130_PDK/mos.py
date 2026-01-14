@@ -1,7 +1,7 @@
 from align.primitive.default.canvas import DefaultCanvas
 from align.cell_fabric.generators import *
 from align.cell_fabric.grid import *
-from math import floor
+from math import floor, ceil
 import collections
 
 import logging
@@ -10,7 +10,33 @@ logger = logging.getLogger(__name__)
 class MOSGenerator(DefaultCanvas):
 
     def __init__(self, pdk, height, fin, gate, gateDummy, shared_diff, stack, bodyswitch, **kwargs):
+        self.primitive_constraints = kwargs.get('primitive_constraints', [])
+        self.primitive_parameters = kwargs.get('primitive_parameters')
         super().__init__(pdk)
+        exact_width = None
+        exact_length = None
+        length_diff = 0
+        dynamic_space = 0
+        if self.primitive_parameters:
+            device_names = [*self.primitive_parameters.keys()]
+            exact_width = self.primitive_parameters[device_names[0]].get('W')
+            exact_length = self.primitive_parameters[device_names[0]].get('L')
+            if exact_width is not None:
+                exact_width = int(float(exact_width) * 1E9)
+                assert exact_width % 2 == 0, f"Transistor width {exact_width} must be even"
+            if exact_length is not None:
+                exact_length = round(float(exact_length) * 1E9)
+                assert exact_length % 2 == 0, f"Transistor gate length {exact_length} must be even"
+                length_diff = exact_length - self.pdk['Poly']['Width']
+                assert length_diff >= 0, (
+                    f"Transistor gate length {exact_length} must be >= min gate length {self.pdk['Poly']['Width']}"
+                )
+                dynamic_space = 20 if length_diff >= 100 else 0
+                self.pdk['Poly']['Width'] = exact_length
+                self.pdk['Poly']['Pitch'] = self.pdk['Poly']['Pitch'] + length_diff + dynamic_space
+                self.pdk['Poly']['Offset'] = self.pdk['Poly']['Pitch'] // 2
+                self.pdk['M1']['Pitch'] = self.pdk['Poly']['Pitch']
+        height = max(height, 4 * ceil((fin + 16) / 4))
         self.finsPerUnitCell = height
         assert self.finsPerUnitCell % 4 == 0
         assert (self.finsPerUnitCell*self.pdk['Fin']['Pitch'])%self.pdk['M2']['Pitch']==0
@@ -29,7 +55,7 @@ class MOSGenerator(DefaultCanvas):
         assert gateDummy > 0
         self.unitCellLength = self.gatesPerUnitCell* self.pdk['Poly']['Pitch']
         self.activeOffset = self.unitCellHeight//2 -self.pdk['Fin']['Pitch']//2
-        self.activeWidth =  self.pdk['Fin']['Pitch']*fin
+        self.activeWidth = exact_width if exact_width else self.pdk['Fin']['Pitch']*fin
         self.activePitch = self.unitCellHeight
         self.RVTWidth = self.activeWidth + 2*self.pdk['Active']['active_enclosure']
  
@@ -330,4 +356,3 @@ class MOSGenerator(DefaultCanvas):
         self.addRegion( self.pselect, None, (1, -1), 0, (x_cells*self.gatesPerUnitCell+2*self.gateDummy*self.shared_diff-1, -1), y_cells* self.finsPerUnitCell)
         self.addRegion( self.nwell, None, (1, -1), 0, (x_cells*self.gatesPerUnitCell+2*self.gateDummy*self.shared_diff-1, -1), y_cells* self.finsPerUnitCell+self.bodyswitch*self.pdk['Active']['Body_nfin'])
         if self.bodyswitch==1:self.addRegion( self.nselect, None, (1, -1), y_cells* self.finsPerUnitCell, (x_cells*self.gatesPerUnitCell+2*self.gateDummy*self.shared_diff-1, -1), y_cells* self.finsPerUnitCell+self.bodyswitch*self.pdk['Active']['Body_nfin'])
-

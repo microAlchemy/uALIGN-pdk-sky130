@@ -24,8 +24,6 @@ def generator_class(name):
         "pmos_hvt",
     }:
         return MOSGenerator
-    if not name_l.startswith("sky130_fd_pr__"):
-        return False
     if "nfet" in name_l or "nmos" in name_l:
         return MOSGenerator
     if "pfet" in name_l or "pmos" in name_l:
@@ -34,4 +32,6 @@ def generator_class(name):
         return CapGenerator
     if "res" in name_l:
         return ResGenerator
+    if not name_l.startswith("sky130_fd_pr__"):
+        return False
     return False
