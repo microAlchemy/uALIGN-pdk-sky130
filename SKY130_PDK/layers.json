@@ -398,10 +398,15 @@
 
 {
 "Layer": "Cap",
+"m1Pitch": 430,
+"m2Pitch": 420,
+"m3Pitch": 430,
+"m1Width": 250,
+"m2Width": 280,
+"m3Width": 280,
 "m4Width": 450,
 "m5Width": 450
 }
 
 ]
 }
-
