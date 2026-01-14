@@ -41,6 +41,26 @@ def _coerce_area(value, block_name):
     return raw
 
 
+def _get_multiplier(values, block_name):
+    mult = 1.0
+    for key in ("M", "MF", "MULT"):
+        if key not in values:
+            continue
+        try:
+            val = float(values[key])
+        except (TypeError, ValueError):
+            continue
+        if val <= 0:
+            continue
+        mult *= val
+    if mult > 0 and abs(mult - round(mult)) > 1e-9:
+        _warn_once(
+            (block_name, "MULT"),
+            f"{block_name}: non-integer multiplier {mult} may round sizes unexpectedly"
+        )
+    return mult if mult > 0 else 1.0
+
+
 def limit_pairs(pairs):
     # Hack to limit aspect ratios when there are a lot of choices
     if len(pairs) > 12:
@@ -113,18 +133,25 @@ def gen_param(subckt, primitives, pdk_dir):
         length = None
         width = None
         size_label = None
+        mult = _get_multiplier(values, block_name)
         if "L" in values and "W" in values and float(values["L"]) > 0 and float(values["W"]) > 0:
             length = round(_coerce_length(values["L"], "L", block_name) * 1E9, 4)
             width = round(_coerce_length(values["W"], "W", block_name) * 1E9, 4)
+            if mult != 1:
+                scale = sqrt(mult)
+                length = round(length * scale, 4)
+                width = round(width * scale, 4)
         elif "AREA" in values or "A" in values:
             area_key = "AREA" if "AREA" in values else "A"
             area = _coerce_area(values[area_key], block_name)
             assert area > 0, f"unrecognized area {area} for {block_name}"
+            area *= mult
             side = sqrt(area * 1E18)
             length = round(side, 4)
             width = round(side, 4)
         elif "VALUE" in values:
             size = round(float(values["VALUE"]) * 1E15, 4)
+            size *= mult
             size_label = size
             assert size <= design_config["max_size_cap"], \
                 f"caps larger than {design_config['max_size_cap']}fF are not supported"
@@ -152,6 +179,7 @@ def gen_param(subckt, primitives, pdk_dir):
 
     elif generator_name == 'RES':
         size = None
+        mult = _get_multiplier(values, block_name)
         if "R" in values and float(values["R"]):
             size = round(float(values["R"]), 2)
         elif "VALUE" in values and float(values["VALUE"]):
@@ -170,6 +198,8 @@ def gen_param(subckt, primitives, pdk_dir):
             raise AssertionError(
                 f"unidentified size for {block_name}: expected R/VALUE or L/W"
             )
+        if mult != 1:
+            size = size / mult
         # TODO: use float in name
         size = float(size)
         if size.is_integer():
