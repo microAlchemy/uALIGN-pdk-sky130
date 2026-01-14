@@ -9,7 +9,7 @@ def generator_class(name):
     name_l = name.lower()
     if "generator" in name_l:
         return False
-    if name_l in {"resistor", "res"}:
+    if name_l in {"resistor", "res", "res_2t"}:
         return ResGenerator
     if name_l in {
         "nmos",
@@ -24,14 +24,16 @@ def generator_class(name):
         "pmos_hvt",
     }:
         return MOSGenerator
+    if name_l in {"cap", "cap_2t"}:
+        return CapGenerator
+    if not name_l.startswith("sky130_fd_pr__"):
+        return False
     if "nfet" in name_l or "nmos" in name_l:
         return MOSGenerator
     if "pfet" in name_l or "pmos" in name_l:
         return MOSGenerator
-    if "cap" in name_l:
+    if "cap_" in name_l:
         return CapGenerator
-    if "res" in name_l:
+    if "res_" in name_l:
         return ResGenerator
-    if not name_l.startswith("sky130_fd_pr__"):
-        return False
     return False

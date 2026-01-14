@@ -1,8 +1,44 @@
 import json
 import logging
+import os
 from math import sqrt, floor, ceil, log10
 from copy import deepcopy
 logger = logging.getLogger(__name__)
+
+_UNIT_WARNINGS = set()
+
+
+def _warn_once(key, message):
+    if key in _UNIT_WARNINGS:
+        return
+    _UNIT_WARNINGS.add(key)
+    logger.warning(message)
+
+
+def _assume_microns():
+    return os.getenv("ALIGN_SKY130_ASSUME_UM", "").lower() in {"1", "true", "yes", "on"}
+
+
+def _coerce_length(value, label, block_name):
+    raw = float(value)
+    if _assume_microns() and abs(raw) >= 1e-3:
+        _warn_once(
+            (block_name, label),
+            f"{block_name}: assuming {label}={raw} is in microns (set ALIGN_SKY130_ASSUME_UM=0 to disable)"
+        )
+        return raw * 1e-6
+    return raw
+
+
+def _coerce_area(value, block_name):
+    raw = float(value)
+    if _assume_microns() and abs(raw) >= 1e-6:
+        _warn_once(
+            (block_name, "AREA"),
+            f"{block_name}: assuming AREA={raw} is in um^2 (set ALIGN_SKY130_ASSUME_UM=0 to disable)"
+        )
+        return raw * 1e-12
+    return raw
 
 
 def limit_pairs(pairs):
@@ -78,11 +114,11 @@ def gen_param(subckt, primitives, pdk_dir):
         width = None
         size_label = None
         if "L" in values and "W" in values and float(values["L"]) > 0 and float(values["W"]) > 0:
-            length = round(float(values["L"]) * 1E9, 4)
-            width = round(float(values["W"]) * 1E9, 4)
+            length = round(_coerce_length(values["L"], "L", block_name) * 1E9, 4)
+            width = round(_coerce_length(values["W"], "W", block_name) * 1E9, 4)
         elif "AREA" in values or "A" in values:
             area_key = "AREA" if "AREA" in values else "A"
-            area = float(values[area_key])
+            area = _coerce_area(values[area_key], block_name)
             assert area > 0, f"unrecognized area {area} for {block_name}"
             side = sqrt(area * 1E18)
             length = round(side, 4)
@@ -121,8 +157,8 @@ def gen_param(subckt, primitives, pdk_dir):
         elif "VALUE" in values and float(values["VALUE"]):
             size = round(float(values["VALUE"]), 2)
         elif "L" in values and "W" in values:
-            length = float(values["L"])
-            width = float(values["W"])
+            length = _coerce_length(values["L"], "L", block_name)
+            width = _coerce_length(values["W"], "W", block_name)
             assert length > 0 and width > 0, \
                 f"unrecognized L/W {length}/{width} for {block_name}"
             size = round((length / width) * design_config["unit_height_res"], 4)
@@ -169,7 +205,11 @@ def gen_param(subckt, primitives, pdk_dir):
 
         for key in mvalues:
             assert mvalues[key]["W"] != str, f"unrecognized size of device {key}:{mvalues[key]['W']} in {block_name}"
-            w_nm = float(mvalues[key]["W"]) * 1E+9
+            w_m = _coerce_length(mvalues[key]["W"], "W", block_name)
+            l_m = _coerce_length(mvalues[key]["L"], "L", block_name)
+            mvalues[key]["W"] = w_m
+            mvalues[key]["L"] = l_m
+            w_nm = float(w_m) * 1E+9
             fin_pitch = design_config["Fin_pitch"]
             nfin_exact = w_nm / fin_pitch
             size = int(round(nfin_exact))
