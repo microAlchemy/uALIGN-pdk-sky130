@@ -74,22 +74,40 @@ def gen_param(subckt, primitives, pdk_dir):
 
     if generator_name == 'CAP':
 
-        size = round(float(values["VALUE"]) * 1E15, 4)
-
-        assert size <= design_config["max_size_cap"], f"caps larger than {design_config['max_size_cap']}fF are not supported"
-
+        length = None
+        width = None
+        size_label = None
         if "L" in values and "W" in values:
             length = round(float(values["L"]) * 1E9, 4)
             width = round(float(values["W"]) * 1E9, 4)
-        else:
+        elif "AREA" in values or "A" in values:
+            area_key = "AREA" if "AREA" in values else "A"
+            area = float(values[area_key])
+            assert area > 0, f"unrecognized area {area} for {block_name}"
+            side = sqrt(area * 1E18)
+            length = round(side, 4)
+            width = round(side, 4)
+        elif "VALUE" in values:
+            size = round(float(values["VALUE"]) * 1E15, 4)
+            size_label = size
+            assert size <= design_config["max_size_cap"], \
+                f"caps larger than {design_config['max_size_cap']}fF are not supported"
             # HACK for unit cap used in common centroid and support older SPICE
             length = int((sqrt(size/2))*1000)
-            if length % 2 > 0 : length += 1
+            if length % 2 > 0:
+                length += 1
             width = int((sqrt(size/2))*1000)
-            if width % 2 > 0 : width += 1
+            if width % 2 > 0:
+                width += 1
+        else:
+            raise AssertionError(
+                f"unidentified capacitor size for {block_name}: expected VALUE, L/W, or AREA"
+            )
 
         # TODO: use float in name
-        logger.debug(f"Generating capacitor for:{block_name}, {size}")
+        if size_label is None:
+            size_label = f"L={length} W={width}"
+        logger.debug(f"Generating capacitor for:{block_name}, {size_label}")
         block_args = {
             'primitive': generator_name,
             'value':  [int(length), int(width)]
@@ -97,12 +115,27 @@ def gen_param(subckt, primitives, pdk_dir):
         add_primitive(primitives, block_name, block_args)
 
     elif generator_name == 'RES':
-        assert float(values["VALUE"]) or float(values["R"]), f"unidentified size {values['VALUE']} for {name}"
-        if "R" in values:
+        size = None
+        if "R" in values and float(values["R"]):
             size = round(float(values["R"]), 2)
-        elif 'VALUE' in values:
+        elif "VALUE" in values and float(values["VALUE"]):
             size = round(float(values["VALUE"]), 2)
+        elif "L" in values and "W" in values:
+            length = float(values["L"])
+            width = float(values["W"])
+            assert length > 0 and width > 0, \
+                f"unrecognized L/W {length}/{width} for {block_name}"
+            size = round((length / width) * design_config["unit_height_res"], 4)
+            logger.warning(
+                f"Resistor {block_name} uses L/W; mapping to size {size} with unit_height_res "
+                f"{design_config['unit_height_res']}"
+            )
+        else:
+            raise AssertionError(
+                f"unidentified size for {block_name}: expected R/VALUE or L/W"
+            )
         # TODO: use float in name
+        size = float(size)
         if size.is_integer():
             size = int(size)
         height = ceil(sqrt(float(size) / design_config["unit_height_res"]))
