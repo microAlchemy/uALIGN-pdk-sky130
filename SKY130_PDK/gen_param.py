@@ -77,7 +77,7 @@ def gen_param(subckt, primitives, pdk_dir):
         length = None
         width = None
         size_label = None
-        if "L" in values and "W" in values:
+        if "L" in values and "W" in values and float(values["L"]) > 0 and float(values["W"]) > 0:
             length = round(float(values["L"]) * 1E9, 4)
             width = round(float(values["W"]) * 1E9, 4)
         elif "AREA" in values or "A" in values:
