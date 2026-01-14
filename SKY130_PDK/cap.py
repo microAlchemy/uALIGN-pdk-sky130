@@ -1,5 +1,7 @@
 import math
+import os
 from align.primitive.default.canvas import DefaultCanvas
+from align.schema.constraint import PlaceOnGrid, OffsetsScalings
 from align.cell_fabric.generators import *
 from align.cell_fabric.grid import *
 
@@ -10,6 +12,7 @@ class CapGenerator(DefaultCanvas):
 
     def __init__(self, pdk):
         super().__init__(pdk)
+        self.metadata = {}
  
         self.m3n = self.addGen( Wire( 'm3n', 'CapMIMLayer', 'v',
                                      clg=UncoloredCenterLineGrid( pitch=self.pdk['M3']['Pitch'], width=self.pdk['M3']['Width']),
@@ -36,8 +39,31 @@ class CapGenerator(DefaultCanvas):
         x_length = int(length)
         y_length = int(width)
 
+        strict = os.getenv("ALIGN_SKY130_STRICT", "").lower() in {"1", "true", "yes", "on"}
+
         m1_p = self.pdk['M1']['Pitch']
         m2_p = self.pdk['M2']['Pitch']
+        m4_p = self.pdk['M4']['Pitch']
+        m4_offset = self.pdk['M4'].get('Offset', 0)
+        m4_grid_pitch = m4_p
+        m4_grid_offset = m4_offset
+        if strict:
+            env_pitch = os.getenv("ALIGN_SKY130_STRICT_M4_PITCH")
+            env_offset = os.getenv("ALIGN_SKY130_STRICT_M4_OFFSET")
+            if env_pitch is not None:
+                try:
+                    m4_grid_pitch = int(env_pitch)
+                except ValueError:
+                    m4_grid_pitch = m4_p
+            else:
+                m4_grid_pitch = m4_p
+            if env_offset is not None:
+                try:
+                    m4_grid_offset = int(env_offset)
+                except ValueError:
+                    m4_grid_offset = m4_offset
+            else:
+                m4_grid_offset = m4_offset
 
         m4n_xwidth = x_length + 2*self.pdk['CapMIMLayer']['Enclosure']
         m4n_ywidth = y_length + 2*self.pdk['CapMIMLayer']['Enclosure']
@@ -60,21 +86,61 @@ class CapGenerator(DefaultCanvas):
 
         logger.debug( f"Number of wires {x_number} {y_number}")
 
-        self.addWire( m4n, 'MINUS', 0, (0, -1), (1, 1))
-        self.addWire( m4n_plate, 'PLUS', 1, (y_number_m4-1-1, -1), (y_number_m4, 1))
-        self.addWire( mimcap, 'MINUS', 0, (0, -1), (1, 1))
-        self.addWire( self.m5n, 'MINUS', 0, (-3, 1), (1, 1)) 
-        self.addVia( self.v4_x, 'MINUS', 0, -1)
+        self.addWire( mimcap, None, 0, (0, -1), (1, 1))
         gridx0= (self.m5_offset - self.pdk['CapMIMContact']['WidthX']//2)//2
         gridx1= gridx0 + self.pdk['CapMIMContact']['WidthX']//2
         self.addRegion( self.CapMIMC, None, gridx0, 150, gridx1, 250)
-        gridx2 = math.floor(m4n_xwidth/self.pdk['M3']['Pitch'])
-        self.addWire( self.m4, 'PLUS', y_number_m4, (-1, -1), (gridx2, 1), netType = 'pin')
-        self.addWire( self.m4, 'MINUS', -1, (-1, -1), (gridx2, 1), netType = 'pin')
+
+        minus_plate = m4n.segment(None, 0, (0, -1), (1, 1))
+        minus_center = (minus_plate['rect'][1] + minus_plate['rect'][3]) // 2
+        plus_plate = m4n_plate.segment(None, 1, (y_number_m4 - 1 - 1, -1), (y_number_m4, 1))
+        plus_center = (plus_plate['rect'][1] + plus_plate['rect'][3]) // 2
+
+        if strict:
+            def snap_to_grid(center, pitch, offset):
+                if pitch == 0:
+                    return center
+                return ((center - offset + pitch // 2) // pitch) * pitch + offset
+
+            minus_snap = snap_to_grid(minus_center, m4_grid_pitch, m4_grid_offset)
+            plus_snap = snap_to_grid(plus_center, m4_grid_pitch, m4_grid_offset)
+            minus_delta = minus_snap - minus_center
+            plus_delta = plus_snap - plus_center
+            minus_plate['rect'][1] += minus_delta
+            minus_plate['rect'][3] += minus_delta
+            plus_plate['rect'][1] += plus_delta
+            plus_plate['rect'][3] += plus_delta
+            minus_center = minus_snap
+            plus_center = plus_snap
+            minus_plate['netName'] = 'MINUS'
+            minus_plate['netType'] = 'pin'
+            plus_plate['netName'] = 'PLUS'
+            plus_plate['netType'] = 'pin'
+            self.transform_and_add(minus_plate)
+            self.transform_and_add(plus_plate)
+        else:
+            self.addWire( m4n, 'MINUS', 0, (0, -1), (1, 1), netType='pin')
+            self.addWire( m4n_plate, 'PLUS', 1, (y_number_m4-1-1, -1), (y_number_m4, 1), netType='pin')
+
+        m4_plate_clg = UncoloredCenterLineGrid(pitch=self.pdk['M4']['Pitch'],
+                                               width=self.pdk['M4']['Width'],
+                                               offset=minus_center)
+        v4_pin_minus = Via(
+            'v4_pin_minus', 'V4',
+            h_clg=m4_plate_clg, v_clg=self.m5n.clg,
+            WidthX=self.v4_x.WidthX, WidthY=self.v4_x.WidthY,
+            h_ext=self.v4_x.h_ext, v_ext=self.v4_x.v_ext)
+
+        self.addWireAndViaSet('MINUS', self.m5n, v4_pin_minus, 0, [0])
  
         self.addRegion( self.boundary, 'Boundary', -2, -6,
                         x_number+1,
                         y_number+3)
+
+        self.metadata['constraints'] = [
+            PlaceOnGrid(direction='H', pitch=m4_grid_pitch,
+                        ored_terms=[OffsetsScalings(offsets=[m4_grid_offset], scalings=[1, -1])]).dict()
+        ]
 
         #self.addRegion( self.Cboundary, 'Cboundary', None,
         #                    -1, -1,

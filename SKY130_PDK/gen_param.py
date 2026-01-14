@@ -55,9 +55,11 @@ def gen_param(subckt, primitives, pdk_dir):
     block_name = subckt.name
     vt = subckt.elements[0].model
     values = subckt.elements[0].parameters
-    generator_name = subckt.generator["name"]
-    block_name = subckt.name
-    generator_name = subckt.generator["name"]
+    generator_name = subckt.generator["name"].upper()
+    if generator_name.startswith("CAP"):
+        generator_name = "CAP"
+    elif generator_name.startswith("RES"):
+        generator_name = "RES"
     layers_json = pdk_dir / "layers.json"
     with open(layers_json, "rt") as fp:
         pdk_data = json.load(fp)
@@ -112,7 +114,11 @@ def gen_param(subckt, primitives, pdk_dir):
         add_primitive(primitives, block_name, block_args)
 
     else:
-        assert 'MOS' == generator_name, f'{generator_name} is not recognized'
+        if generator_name != 'MOS':
+            if any(tag in generator_name for tag in ('NMOS', 'PMOS', 'NFET', 'PFET')):
+                generator_name = 'MOS'
+            else:
+                assert 'MOS' == generator_name, f'{generator_name} is not recognized'
         if "vt_type" in design_config:
             vt = [vt.upper() for vt in design_config["vt_type"] if vt.upper() in subckt.elements[0].model]
         mvalues = {}
@@ -120,20 +126,41 @@ def gen_param(subckt, primitives, pdk_dir):
             mvalues[ele.name] = ele.parameters
         device_name_all = [*mvalues.keys()]
         device_name = next(iter(mvalues))
+        model_name = subckt.elements[0].model.upper()
+        if "NFET" in model_name or "NMOS" in model_name:
+            model_hint = "NMOS"
+        elif "PFET" in model_name or "PMOS" in model_name:
+            model_hint = "PMOS"
+        else:
+            model_hint = None
 
         for key in mvalues:
             assert mvalues[key]["W"] != str, f"unrecognized size of device {key}:{mvalues[key]['W']} in {block_name}"
-            assert int(
-                float(mvalues[key]["W"])*1E+9) % design_config["Fin_pitch"] == 0, \
-                f"Width of device {key} in {block_name} should be multiple of fin pitch:{design_config['Fin_pitch']}"
-            size = int(float(mvalues[key]["W"])*1E+9/design_config["Fin_pitch"])
+            w_nm = float(mvalues[key]["W"]) * 1E+9
+            fin_pitch = design_config["Fin_pitch"]
+            nfin_exact = w_nm / fin_pitch
+            size = int(round(nfin_exact))
+            if size < 1:
+                size = 1
+            if abs(nfin_exact - size) > 1e-6:
+                logger.warning(
+                    f"Width of device {key} in {block_name} ({w_nm}nm) is not a multiple of fin pitch "
+                    f"{fin_pitch}nm; rounding NFIN to {size}"
+                )
             mvalues[key]["NFIN"] = size
         name_arg = 'NFIN'+str(size)
 
         if 'NF' in mvalues[device_name].keys():
             for key in mvalues:
                 assert int(mvalues[key]["NF"]), f"unrecognized NF of device {key}:{mvalues[key]['NF']} in {name}"
-                assert int(mvalues[key]["NF"]) % 2 == 0, f"NF must be even for device {key}:{mvalues[key]['NF']} in {name}"
+                nf = int(mvalues[key]["NF"])
+                if nf % 2 != 0:
+                    nf += 1
+                    logger.warning(
+                        f"NF must be even for device {key}:{mvalues[key]['NF']} in {block_name}; "
+                        f"rounding to {nf}"
+                    )
+                    mvalues[key]["NF"] = nf
             name_arg = name_arg+'_NF'+str(int(mvalues[device_name]["NF"]))
 
         if 'M' in mvalues[device_name].keys():
@@ -179,5 +206,7 @@ def gen_param(subckt, primitives, pdk_dir):
             block_args['stack'] = int(mvalues[device_name]["STACK"])
         if vt:
             block_args['vt_type'] = vt[0]
+        if model_hint:
+            mvalues["model"] = model_hint
         add_primitive(primitives, block_name, block_args)
     return True
